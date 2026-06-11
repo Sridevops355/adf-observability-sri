@@ -1,0 +1,199 @@
+{
+    "name": "sridatapipeline",
+    "properties": {
+        "activities": [
+            {
+                "name": "getmetadata",
+                "type": "GetMetadata",
+                "dependsOn": [],
+                "policy": {
+                    "timeout": "0.12:00:00",
+                    "retry": 0,
+                    "retryIntervalInSeconds": 30,
+                    "secureOutput": false,
+                    "secureInput": false
+                },
+                "userProperties": [],
+                "typeProperties": {
+                    "dataset": {
+                        "referenceName": "dataset1",
+                        "type": "DatasetReference"
+                    },
+                    "fieldList": [
+                        "childItems"
+                    ],
+                    "storeSettings": {
+                        "type": "AzureBlobFSReadSettings",
+                        "enablePartitionDiscovery": false
+                    },
+                    "formatSettings": {
+                        "type": "DelimitedTextReadSettings"
+                    }
+                }
+            },
+            {
+                "name": "foreach",
+                "type": "ForEach",
+                "dependsOn": [
+                    {
+                        "activity": "getmetadata",
+                        "dependencyConditions": [ "Succeeded" ]
+                    }
+                ],
+                "userProperties": [],
+                "typeProperties": {
+                    "items": {
+                        "value": "@activity('getmetadata').output.childItems",
+                        "type": "Expression"
+                    },
+                    "isSequential": true,
+                    "activities": [
+                        {
+                            "name": "setvariable",
+                            "type": "SetVariable",
+                            "dependsOn": [],
+                            "policy": { "secureOutput": false, "secureInput": false },
+                            "userProperties": [],
+                            "typeProperties": {
+                                "variableName": "allfile",
+                                "value": { "value": "@item().name", "type": "Expression" }
+                            }
+                        },
+                        {
+                            "name": "copydata",
+                            "type": "Copy",
+                            "dependsOn": [
+                                { "activity": "setvariable", "dependencyConditions": [ "Succeeded" ] }
+                            ],
+                            "policy": {
+                                "timeout": "0.12:00:00",
+                                "retry": 0,
+                                "retryIntervalInSeconds": 30,
+                                "secureOutput": false,
+                                "secureInput": false
+                            },
+                            "userProperties": [],
+                            "typeProperties": {
+                                "source": {
+                                    "type": "DelimitedTextSource",
+                                    "storeSettings": {
+                                        "type": "AzureBlobFSReadSettings",
+                                        "recursive": false,
+                                        "enablePartitionDiscovery": false
+                                    },
+                                    "formatSettings": { "type": "DelimitedTextReadSettings" }
+                                },
+                                "sink": {
+                                    "type": "AzureSqlSink",
+                                    "writeBehavior": "insert",
+                                    "sqlWriterUseTableLock": false,
+                                    "tableOption": "autoCreate",
+                                    "disableMetricsCollection": false
+                                },
+                                "enableStaging": false,
+                                "translator": {
+                                    "type": "TabularTranslator",
+                                    "typeConversion": true,
+                                    "typeConversionSettings": {
+                                        "allowDataTruncation": true,
+                                        "treatBooleanAsNumber": false
+                                    }
+                                }
+                            },
+                            "inputs": [
+                                {
+                                    "referenceName": "adlsdataset",
+                                    "type": "DatasetReference",
+                                    "parameters": {
+                                        "allfile": { "value": "@variables('allfile')", "type": "Expression" }
+                                    }
+                                }
+                            ],
+                            "outputs": [
+                                {
+                                    "referenceName": "azuresqldataset",
+                                    "type": "DatasetReference",
+                                    "parameters": {
+                                        "alltable": { "value": "@variables('allfile')", "type": "Expression" }
+                                    }
+                                }
+                            ]
+                        },
+                        {
+                            "name": "logSuccess",
+                            "type": "SqlServerStoredProcedure",
+                            "dependsOn": [
+                                { "activity": "copydata", "dependencyConditions": [ "Succeeded" ] }
+                            ],
+                            "policy": {
+                                "timeout": "0.12:00:00",
+                                "retry": 0,
+                                "retryIntervalInSeconds": 30,
+                                "secureOutput": false,
+                                "secureInput": false
+                            },
+                            "userProperties": [],
+                            "linkedServiceName": {
+                                "referenceName": "azuresqldblinkservice",
+                                "type": "LinkedServiceReference"
+                            },
+                            "typeProperties": {
+                                "storedProcedureName": "[dbo].[usp_log_file_result]",
+                                "storedProcedureParameters": {
+                                    "run_id":       { "value": { "value": "@pipeline().RunId", "type": "Expression" }, "type": "String" },
+                                    "file_name":    { "value": { "value": "@item().name", "type": "Expression" }, "type": "String" },
+                                    "target_table": { "value": { "value": "@item().name", "type": "Expression" }, "type": "String" },
+                                    "status":       { "value": "SUCCESS", "type": "String" },
+                                    "rows_copied":  { "value": { "value": "@activity('copydata').output.rowsCopied", "type": "Expression" }, "type": "Int64" }
+                                }
+                            }
+                        },
+                        {
+                            "name": "logFailure",
+                            "type": "SqlServerStoredProcedure",
+                            "dependsOn": [
+                                { "activity": "copydata", "dependencyConditions": [ "Failed" ] }
+                            ],
+                            "policy": {
+                                "timeout": "0.12:00:00",
+                                "retry": 0,
+                                "retryIntervalInSeconds": 30,
+                                "secureOutput": false,
+                                "secureInput": false
+                            },
+                            "userProperties": [],
+                            "linkedServiceName": {
+                                "referenceName": "azuresqldblinkservice",
+                                "type": "LinkedServiceReference"
+                            },
+                            "typeProperties": {
+                                "storedProcedureName": "[dbo].[usp_log_file_result]",
+                                "storedProcedureParameters": {
+                                    "run_id":        { "value": { "value": "@pipeline().RunId", "type": "Expression" }, "type": "String" },
+                                    "file_name":     { "value": { "value": "@item().name", "type": "Expression" }, "type": "String" },
+                                    "status":        { "value": "FAILED", "type": "String" },
+                                    "rows_copied":   { "value": 0, "type": "Int64" },
+                                    "error_message": { "value": { "value": "@activity('copydata').error.message", "type": "Expression" }, "type": "String" }
+                                }
+                            }
+                        },
+                        {
+                            "name": "iterationComplete",
+                            "type": "Wait",
+                            "dependsOn": [
+                                { "activity": "logSuccess", "dependencyConditions": [ "Succeeded", "Skipped" ] },
+                                { "activity": "logFailure", "dependencyConditions": [ "Succeeded", "Skipped" ] }
+                            ],
+                            "userProperties": [],
+                            "typeProperties": { "waitTimeInSeconds": 1 }
+                        }
+                    ]
+                }
+            }
+        ],
+        "variables": {
+            "allfile": { "type": "String" }
+        },
+        "annotations": [ "observability", "try-catch" ]
+    }
+}
